@@ -14,6 +14,6 @@ jobs:
     runs-on: ubuntu-slim
     steps:
       - name: Cancel Previous Runs
-        uses: pierreraffa/cancel-previous-runs-action@133ec2d94c3dfeb83959ffc3c73640633044bd89 # 1.11
+        uses: pierreraffa/cancel-previous-runs-action@1.11
         with:
           workflow_names: '*'
