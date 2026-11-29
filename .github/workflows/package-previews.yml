@@ -1,0 +1,51 @@
+name: Package previews
+
+on:
+  push:
+    branches:
+      - '**'
+
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24
+
+jobs:
+  publish:
+    name: Publish pkg.pr.new preview
+    if: github.repository == 'kjanat/renovate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          show-progress: false
+
+      - name: Setup Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          os: ${{ runner.os }}
+
+      - name: Build
+        run: pnpm build
+
+      - name: Publish preview
+        run: pnpm dlx pkg-pr-new@0.0.94 publish --pnpm --packageManager=pnpm,npm,bun --previewVersion
