@@ -51,5 +51,6 @@ minimumReleaseAgeExclude:
   - '@containerbase/eslint-plugin'
   - '@containerbase/istanbul-reports-html'
   - '@containerbase/semantic-release-pnpm'
+  - '@kjanat/dreamcli'
 
 provenance: true
