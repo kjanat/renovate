@@ -53,9 +53,16 @@ describe('workers/global/config/parse/cli', () => {
       });
     });
 
+    it('passes a non-boolean word after a boolean flag on as a repository', async () => {
+      argv.push('--config-migration', 'badvalue');
+      await expect(cli.getConfig(argv)).resolves.toEqual({
+        configMigration: true,
+        repositories: ['badvalue'],
+      });
+    });
+
     it('throws exception for invalid boolean value', async () => {
-      argv.push('--config-migration');
-      argv.push('badvalue');
+      argv.push('--config-migration=badvalue');
       await expect(cli.getConfig(argv)).rejects.toThrow(
         'Invalid boolean value',
       );
@@ -67,6 +74,18 @@ describe('workers/global/config/parse/cli', () => {
       await expect(cli.getConfig(argv)).resolves.toEqual({
         configMigration: false,
       });
+    });
+
+    it('treats an empty separate boolean value as true', async () => {
+      argv.push('--config-migration', '');
+      await expect(cli.getConfig(argv)).resolves.toEqual({
+        configMigration: true,
+      });
+    });
+
+    it('returns no config for built-in help', async () => {
+      argv.push('--help');
+      await expect(cli.getConfig(argv)).resolves.toEqual({});
     });
 
     it('supports boolean equals true', async () => {
@@ -315,11 +334,15 @@ describe('workers/global/config/parse/cli', () => {
     it('dryRun boolean false', async () => {
       argv.push('--dry-run=false');
       await expect(cli.getConfig(argv)).resolves.toEqual({ dryRun: null });
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        'cli config dryRun property has been changed to null',
+      );
     });
 
     it('dryRun  null', async () => {
       argv.push('--dry-run=null');
       await expect(cli.getConfig(argv)).resolves.toEqual({ dryRun: null });
+      expect(logger.warn).not.toHaveBeenCalled();
     });
 
     it('requireConfig boolean true', async () => {
@@ -341,6 +364,23 @@ describe('workers/global/config/parse/cli', () => {
       await expect(cli.getConfig(argv)).resolves.toEqual({
         requireConfig: 'optional',
       });
+      expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+        'cli config requireConfig property has been changed to optional',
+      );
+    });
+
+    it('rejects a value outside allowedValues', async () => {
+      argv.push('--mode=bogus');
+      await expect(cli.getConfig(argv)).rejects.toThrow(
+        'Allowed: full, silent',
+      );
+    });
+
+    it('shows allowedValues in help', async () => {
+      const { stdout } = await execa('node', ['lib/renovate.ts', '--help'], {
+        env: { NO_COLOR: '1' },
+      });
+      expect(stdout).toContain('--mode <full|silent>');
     });
 
     it('dryRun keeps a value that is already current', async () => {
@@ -376,6 +416,26 @@ describe('workers/global/config/parse/cli', () => {
       expect(script).toContain('--platform[');
       expect(script).toBe(stripVTControlCharacters(script));
     });
+
+    it.each`
+      shell     | suggestion
+      ${'bash'} | ${'for candidate in extract lookup full; do'}
+      ${'zsh'}  | ${':value:(extract lookup full)'}
+    `(
+      'suggests allowed option values in $shell completions',
+      async ({ shell, suggestion }: { shell: string; suggestion: string }) => {
+        const chunks: string[] = [];
+        const adapter = createTestAdapter({
+          argv: ['node', 'renovate', 'completions', shell],
+          stdout: (chunk) => {
+            chunks.push(chunk);
+          },
+        });
+
+        await expect(cli.runRenovateCli(vi.fn(), adapter)).resolves.toBe(0);
+        expect(chunks.join('')).toContain(suggestion);
+      },
+    );
 
     it('hands parsed config to the default action and returns its exit status', async () => {
       const run = vi.fn().mockResolvedValue(5);
@@ -454,5 +514,39 @@ describe('workers/global/config/parse/cli', () => {
       argv.push('--token', '-v');
       await expect(cli.getConfig(argv)).resolves.toEqual({ token: '-v' });
     });
+
+    it.each`
+      args                           | expected
+      ${['--token', '--help']}       | ${{ token: '--help' }}
+      ${['--pr-hourly-limit', '-1']} | ${{ prHourlyLimit: -1 }}
+      ${['--labels', '-a,b']}        | ${{ labels: ['-a', 'b'] }}
+    `(
+      'leaves dash-led value $args with its option',
+      async ({ args, expected }) => {
+        argv.push(...args);
+        await expect(cli.getConfig(argv)).resolves.toEqual(expected);
+      },
+    );
+
+    it.each([
+      ['--dry-run', '-v'],
+      ['--require-config', '--version'],
+    ])(
+      'dispatches %s %s to built-in version',
+      async (legacyFlag, versionFlag) => {
+        const run = vi.fn();
+        const chunks: string[] = [];
+        const adapter = createTestAdapter({
+          argv: ['node', 'renovate', legacyFlag, versionFlag],
+          stdout: (chunk) => {
+            chunks.push(chunk);
+          },
+        });
+
+        await expect(cli.runRenovateCli(run, adapter)).resolves.toBe(0);
+        expect(run).not.toHaveBeenCalled();
+        expect(chunks.join('')).toBe(`${pkg.version}\n`);
+      },
+    );
   });
 });

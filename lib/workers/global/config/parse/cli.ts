@@ -1,14 +1,20 @@
-import type { FlagBuilder, FlagConfig } from '@kjanat/dreamcli';
+import type {
+  FlagBuilder,
+  FlagConfig,
+  ParseContext,
+  RenderContext,
+} from '@kjanat/dreamcli';
 import {
   arg,
   cli,
   command,
   flag,
   osc8,
+  plugin,
   resolveRenderContext,
 } from '@kjanat/dreamcli';
 import { ExitError, createAdapter } from '@kjanat/dreamcli/runtime';
-import { isPlainObject, isString } from '@sindresorhus/is';
+import { isArray, isPlainObject, isString } from '@sindresorhus/is';
 import { flatDependencyDashboardOptions } from '../../../../config/migrations/custom/dependency-dashboard-migration.ts';
 import { getOptions } from '../../../../config/options/index.ts';
 import type { AllConfig, RenovateOptions } from '../../../../config/types.ts';
@@ -41,15 +47,69 @@ const legacyOptions = Object.entries(flatDependencyDashboardOptions).map(
 const cliOptions = new Map(
   [...options, ...legacyOptions].map((option) => [getCliName(option), option]),
 );
+interface LegacyCliValueReplacement {
+  readonly value: string | null;
+  readonly warning?: string;
+}
 
-function optionFlag(type: RenovateOptions['type']): FlagBuilder<FlagConfig> {
+const legacyCliValueReplacements: Readonly<
+  Partial<Record<string, Readonly<Record<string, LegacyCliValueReplacement>>>>
+> = {
+  dryRun: {
+    true: {
+      value: 'full',
+      warning: 'cli config dryRun property has been changed to full',
+    },
+    false: {
+      value: null,
+      warning: 'cli config dryRun property has been changed to null',
+    },
+    null: { value: null },
+  },
+  requireConfig: {
+    true: {
+      value: 'required',
+      warning: 'cli config requireConfig property has been changed to required',
+    },
+    false: {
+      value: 'optional',
+      warning: 'cli config requireConfig property has been changed to optional',
+    },
+  },
+};
+
+function optionFlag(
+  {
+    name,
+    type,
+    allowedValues,
+    suggestedValues,
+  }: Pick<
+    RenovateOptions,
+    'name' | 'type' | 'allowedValues' | 'suggestedValues'
+  >,
+  acceptsDashLedSeparateValue: boolean,
+): FlagBuilder<FlagConfig> {
   switch (type) {
     case 'boolean':
-      return flag.boolean();
-    case 'integer':
-      return flag.number({ int: true });
-    case 'string':
-      return flag.string().standard({
+      return flag.boolean({ separateValue: true });
+    case 'integer': {
+      const builder = flag.number({ int: true });
+      return acceptsDashLedSeparateValue
+        ? builder.allowHyphenValues()
+        : builder;
+    }
+    case 'string': {
+      if (allowedValues?.length) {
+        const [firstAcceptedValue, ...otherAcceptedValues] = [
+          ...allowedValues,
+          ...Object.keys(coerceObject(legacyCliValueReplacements[name])),
+        ];
+        return flag
+          .enum([firstAcceptedValue, ...otherAcceptedValues])
+          .complete(allowedValues);
+      }
+      const builder = flag.string().standard({
         '~standard': {
           version: 1,
           vendor: 'renovate',
@@ -59,15 +119,26 @@ function optionFlag(type: RenovateOptions['type']): FlagBuilder<FlagConfig> {
               : { issues: [{ message: 'Expected a string' }] },
         },
       });
-    case 'array':
-      return flag.custom((value) => {
+      const hyphenAware = acceptsDashLedSeparateValue
+        ? builder.allowHyphenValues()
+        : builder;
+      return suggestedValues
+        ? hyphenAware.complete(suggestedValues)
+        : hyphenAware;
+    }
+    case 'array': {
+      const builder = flag.custom((value) => {
         if (!isString(value)) {
           throw new Error('Expected a list of values');
         }
         return parseConfigList(value);
       });
-    case 'object':
-      return flag.custom((value) => {
+      return acceptsDashLedSeparateValue
+        ? builder.allowHyphenValues()
+        : builder;
+    }
+    case 'object': {
+      const builder = flag.custom((value) => {
         if (!isString(value)) {
           throw new Error('Expected a valid object value');
         }
@@ -77,14 +148,78 @@ function optionFlag(type: RenovateOptions['type']): FlagBuilder<FlagConfig> {
           throw new Error('Expected a valid object value');
         }
       });
+      return acceptsDashLedSeparateValue
+        ? builder.allowHyphenValues()
+        : builder;
+    }
   }
+}
+
+function styleDescription(description: string, render?: RenderContext): string {
+  return description.replace(
+    regEx(
+      /\[(?<label>[^\]]+)\]\((?<url>https?:\/\/[^)]+)\)|`(?<code>[^`\r\n]+)`/g,
+    ),
+    (match, label: string, url: string, code: string) => {
+      if (code !== undefined) {
+        return render?.color.isColorSupported
+          ? render.color.yellow(code)
+          : match;
+      }
+      const styled = render?.color.underline(render.color.cyan(label)) ?? label;
+      return render?.isHyperlinkSupported ? osc8(url, styled) : styled;
+    },
+  );
+}
+
+const legacyArgv = plugin(
+  {
+    transformArgv: ({ argv }) => {
+      const separator = argv.indexOf('--');
+      const options = separator === -1 ? argv : argv.slice(0, separator);
+      const rest = separator === -1 ? [] : argv.slice(separator);
+      return {
+        argv: [...emptyBooleanValuesAsTrue(migrateArgs(options)), ...rest],
+      };
+    },
+  },
+  'renovate-legacy-argv',
+);
+
+function emptyBooleanValuesAsTrue(argv: readonly string[]): string[] {
+  const output: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (
+      token.endsWith('=') &&
+      cliOptions.get(token.slice(0, -1))?.type === 'boolean'
+    ) {
+      output.push(`${token}true`);
+      continue;
+    }
+    if (cliOptions.get(token)?.type === 'boolean' && argv[i + 1] === '') {
+      output.push(`${token}=true`);
+      i++;
+      continue;
+    }
+    output.push(token);
+  }
+  return output;
 }
 
 function createProgram(
   onConfig: (config: AllConfig) => void | number | Promise<number>,
-  render?: ReturnType<typeof resolveRenderContext>,
+  render?: RenderContext,
 ): ReturnType<typeof cli> {
-  let run = command('renovate')
+  const flags = Object.fromEntries(
+    [...cliOptions].map(([spelling, option]) => [
+      spelling.slice(2),
+      optionFlag(option, migrateArgs([spelling])[0] === spelling)
+        .describe(styleDescription(option.description, render))
+        .sensitive(),
+    ]),
+  );
+  const run = command('renovate')
     .arg('repositories', arg.string().variadic().default([]))
     .example(
       'singapore/lint-condo singapore/package-test',
@@ -93,97 +228,38 @@ function createProgram(
     .example(
       '--labels=renovate,dependency --ignore-unstable=false singapore/lint-condo',
       'Set configuration from the command line',
-    );
-  for (const [spelling, { type, description }] of cliOptions) {
-    run = run.flag(
-      spelling.slice(2),
-      optionFlag(type)
-        .describe(
-          description
-            .replace(
-              regEx(
-                /\[(?<label>[^\]]+)\]\((?<url>https?:\/\/[^)]+)\)|`(?<code>[^`\r\n]+)`/g,
-              ),
-              (match, label: string, url: string, code: string) => {
-                if (code !== undefined) {
-                  return render?.color.isColorSupported
-                    ? render.color.yellow(code)
-                    : match;
-                }
-                const styled =
-                  render?.color.underline(render.color.cyan(label)) ?? label;
-                return render?.isHyperlinkSupported
-                  ? osc8(url, styled)
-                  : styled;
-              },
-            )
-            .replace(regEx(/\s*\r?\n\s*/g), ' '),
-        )
-        .sensitive(),
-    );
-  }
+    )
+    .flags(flags)
+    .action(async ({ flags, args, parse, out }) => {
+      const code = await onConfig(
+        resolveCliConfig(cliFlags(flags, parse), args.repositories),
+      );
+      if (code !== undefined) {
+        out.setExitCode(code);
+      }
+    });
   return cli('renovate')
     .builtins({ json: 'off', quiet: 'off' })
     .manifest(pkg)
+    .version(pkg.version, { alias: 'v' })
     .links()
-    .default(
-      run.action(async ({ flags, args, sources, out }) => {
-        const config: Record<string, unknown> = {};
-        for (const [spelling, { name }] of cliOptions) {
-          const key = spelling.slice(2);
-          if (sources.flags[key]?.stage !== 'cli') {
-            continue;
-          }
-          config[name] = flags[key];
-        }
-        const code = await onConfig(
-          resolveCliConfig(config, args.repositories),
-        );
-        if (code !== undefined) {
-          out.setExitCode(code);
-        }
-      }),
-    )
+    .plugin(legacyArgv)
+    .default(run)
     .completions({ rootMode: 'surface' });
 }
 
-function normalizeArgs(input: string[]): string[] {
-  const args = input.slice(2);
-  const separator = args.indexOf('--');
-  const argv =
-    separator === -1
-      ? migrateArgs(args)
-      : [...migrateArgs(args.slice(0, separator)), ...args.slice(separator)];
-  const output: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    if (token === '--') {
-      output.push(...argv.slice(i));
-      break;
-    }
-    if (
-      token.endsWith('=') &&
-      cliOptions.get(token.slice(0, -1))?.type === 'boolean'
-    ) {
-      output.push(`${token}true`);
-      continue;
-    }
-    const option = cliOptions.get(token);
-    if (option?.type === 'boolean') {
-      const value = argv[i + 1];
-      if (value !== undefined && !value.startsWith('-')) {
-        output.push(`${token}=${value || 'true'}`);
-        i++;
-      } else {
-        output.push(`${token}=true`);
-      }
-    } else if (option && argv[i + 1] !== undefined) {
-      output.push(`${token}=${argv[++i]}`);
-    } else {
-      output.push(token === '-v' ? '--version' : token);
+function cliFlags(
+  flags: Readonly<Record<string, unknown>>,
+  parse: ParseContext,
+): Record<string, unknown> {
+  const config: Record<string, unknown> = {};
+  for (const [spelling, { name }] of cliOptions) {
+    const key = spelling.slice(2);
+    if (parse.flag(key).present) {
+      config[name] = flags[key];
     }
   }
-  return output;
+  return config;
 }
 
 /**
@@ -192,7 +268,7 @@ function normalizeArgs(input: string[]): string[] {
  * deprecated/bare flags like `--dry-run` (no value) are rewritten
  * before the parser consumes them.
  */
-function migrateArgs(input: string[]): string[] {
+function migrateArgs(input: readonly string[]): string[] {
   return input
     .map((a) =>
       a
@@ -234,24 +310,15 @@ export async function runRenovateCli(
   run: (config: AllConfig) => Promise<number>,
   adapter = createAdapter(),
 ): Promise<number> {
-  const argv = normalizeArgs([...adapter.argv]);
-  const forceColor = adapter.env.FORCE_COLOR;
-  const colorEnabled =
-    forceColor === undefined ? adapter.isTTY : forceColor !== '0';
-  const render = resolveRenderContext(argv, {
+  const render = resolveRenderContext(adapter.argv.slice(2), {
     env: adapter.env,
     isTTY: adapter.isTTY,
-    color: !adapter.env.NO_COLOR && colorEnabled,
     builtins: { json: 'off', quiet: 'off' },
   });
   try {
-    await createProgram(
-      run,
-      argv[0] === 'completions' ? undefined : render,
-    ).run({
+    return await createProgram(run, render).run({
       adapter: {
         ...adapter,
-        argv: [...adapter.argv.slice(0, 2), ...argv],
         exit: (code) => {
           throw new ExitError(code);
         },
@@ -266,14 +333,21 @@ export async function runRenovateCli(
 }
 
 export async function getConfig(input: string[]): Promise<AllConfig> {
-  let config: AllConfig = {};
-  const result = await createProgram((resolved) => {
-    config = resolved;
-  }).execute(normalizeArgs(input));
-  if (result.error) {
-    throw result.error;
+  const result = await createProgram(() => undefined).inspect(input.slice(2));
+  switch (result.kind) {
+    case 'match': {
+      const { repositories } = result.args;
+      return resolveCliConfig(
+        cliFlags(result.flags, result.parse),
+        isArray(repositories, isString) ? repositories : [],
+      );
+    }
+    case 'command-error':
+    case 'dispatch-error':
+      throw result.error;
+    default:
+      return {};
   }
-  return config;
 }
 
 function resolveCliConfig(
@@ -287,31 +361,14 @@ function resolveCliConfig(
 
   for (const option of options) {
     if (option.cli !== false && opts[option.name] !== undefined) {
-      config[option.name] = opts[option.name];
-      if (option.name === 'dryRun') {
-        if (config[option.name] === 'true') {
-          logger.warn('cli config dryRun property has been changed to full');
-          config[option.name] = 'full';
-        } else if (config[option.name] === 'false') {
-          logger.warn('cli config dryRun property has been changed to null');
-          config[option.name] = null;
-        } else if (config[option.name] === 'null') {
-          config[option.name] = null;
-        }
+      const value = opts[option.name];
+      const replacement = isString(value)
+        ? legacyCliValueReplacements[option.name]?.[value]
+        : undefined;
+      if (replacement?.warning) {
+        logger.warn(replacement.warning);
       }
-      if (option.name === 'requireConfig') {
-        if (config[option.name] === 'true') {
-          logger.warn(
-            'cli config requireConfig property has been changed to required',
-          );
-          config[option.name] = 'required';
-        } else if (config[option.name] === 'false') {
-          logger.warn(
-            'cli config requireConfig property has been changed to optional',
-          );
-          config[option.name] = 'optional';
-        }
-      }
+      config[option.name] = replacement ? replacement.value : value;
     }
   }
 

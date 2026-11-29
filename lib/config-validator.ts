@@ -4,7 +4,6 @@ import './punycode.cjs';
 
 import { styleText } from 'node:util';
 import { arg, cli, command, flag } from '@kjanat/dreamcli';
-import { createAdapter } from '@kjanat/dreamcli/runtime';
 import { isNonEmptyStringAndNotWhitespace } from '@sindresorhus/is';
 import { dequal } from 'dequal';
 import { diffLines } from 'diff';
@@ -357,20 +356,12 @@ interface PackageJson {
       out.setExitCode(returnVal);
     });
 
-  const adapter = createAdapter();
-  const separator = adapter.argv.indexOf('--');
-  const endOfOptions = separator === -1 ? adapter.argv.length : separator;
-  const argv = adapter.argv.map((token, index) => {
-    if (index >= 2 && index < endOfOptions) {
-      return token === '-v' ? '--version' : token;
-    }
-    return token;
-  });
   await cli('renovate-config-validator')
     .manifest(pkg)
+    .version(pkg.version, { alias: 'v' })
     .links()
     .default(validateFiles)
-    .run({ adapter: { ...adapter, argv } });
+    .run();
 })().catch((e) => {
   // oxlint-disable-next-line no-console -- intentional: display critical error on CLI
   console.error(e);
