@@ -1,4 +1,4 @@
-import { CLIError, arg, cli, command, flag } from '@kjanat/dreamcli';
+import { CLIError, cli, command, flag } from '@kjanat/dreamcli';
 import { SemVer } from 'semver';
 import { init, logger } from '../lib/logger/index.ts';
 import { DockerBakeError, bake } from './utils/docker.ts';
@@ -46,20 +46,17 @@ const build = command('build')
       .default(30_000)
       .describe('Delay between build attempts (e.g. 30s)'),
   )
-  .arg(
-    'dockerArgs',
-    arg
-      .string()
-      .variadic()
-      .default([])
-      .describe('Additional Docker Buildx arguments (place after --)'),
+  .flag(
+    'args',
+    flag
+      .array(flag.string(), { variadic: true })
+      .describe('Additional arguments to pass to docker build'),
   )
-  .action(async ({ flags: { delay, ...flags }, args }) => {
+  .action(async ({ flags: { delay, ...flags } }) => {
     logger.info('Building docker images ...');
     await bakeFromCli('build', {
       ...flags,
       delayMs: delay,
-      args: args.dockerArgs,
     });
   });
 
