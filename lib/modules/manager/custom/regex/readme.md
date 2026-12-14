@@ -2,8 +2,8 @@ With `customManagers` using `regex` you can configure Renovate so it finds depen
 
 Renovate supports the `ECMAScript (JavaScript)` flavor of regex.
 
-Renovate uses the `uhop/node-re2` package that provides bindings for [`google/re2`](https://github.com/google/re2).
-Read about [`uhop/node-re2`'s limitations in their readme](https://github.com/uhop/node-re2#limitations-things-re2-does-not-support).
+Renovate uses [`@kjanat/re2-wasm`](https://github.com/kjanat/re2-wasm) to run [`google/re2`](https://github.com/google/re2) via WebAssembly.
+See the [RE2 syntax reference](https://github.com/google/re2/wiki/Syntax) for supported patterns.
 The `regex` manager is unique in Renovate because:
 
 - It is configurable via regex named capture groups
@@ -97,7 +97,7 @@ You can use the Code Generator in the sidebar and copy the regex in the generate
 
 ##### Renovate's regex differs from the online tools
 
-The `regex` manager uses [RE2](https://github.com/google/re2/wiki/WhyRE2) which **does not support** [backreferences and lookahead assertions](https://github.com/uhop/node-re2#limitations-things-re2-does-not-support).
+The `regex` manager uses [RE2](https://github.com/google/re2/wiki/WhyRE2), which does not support backreferences or lookahead assertions.
 
 The `regex` manager matches are done _per-file_, not per-line!
 This means the `^` and `$` regex assertions only match the beginning and end of the entire _file_.

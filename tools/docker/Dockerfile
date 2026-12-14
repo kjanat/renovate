@@ -55,12 +55,6 @@ RUN set -ex; \
 ENV CI=1 pnpm_config_modules_cache_max_age=0 \
   pnpm_config_loglevel=info
 
-# replace `amd64` with `x64` for `node`
-ENV ARCH=${TARGETARCH/amd64/x64}
-# set `npm_config_arch` for `prebuild-install`
-# set `npm_config_platform_arch` for `install-artifact-from-github`
-ENV npm_config_arch=${ARCH} npm_config_platform_arch=${ARCH}
-
 COPY --link patches ./patches
 COPY --link pnpm-lock.yaml ./
 COPY --link pnpm-workspace.yaml ./
@@ -75,7 +69,6 @@ COPY --link . ./
 # install npm packages
 RUN set -ex; \
   pnpm install --prod --offline --ignore-scripts; \
-  pnpm rebuild re2; \
   true
 
 # --------------------------------------
@@ -110,7 +103,7 @@ RUN mkdir -p /tmp/renovate/cache/renovate/repository /runner/cache/renovate/repo
 RUN set -ex; \
   renovate --version; \
   pushd /usr/local/renovate/; \
-  node -e "new require('re2')('.*').exec('test')"; \
+  node --input-type=module -e "import { RE2 } from '@kjanat/re2-wasm'; if (!new RE2('.*', 'u').test('test')) process.exit(1)"; \
   true
 
 LABEL \

@@ -6,13 +6,6 @@ export const pkg =
   require('../package.json') as typeof import('../package.json');
 
 /**
- * return's re2
- */
-export function re2(): RegExpConstructor {
-  return require('re2');
-}
-
-/**
  * return's prettier
  */
 export function prettier(): typeof import('prettier') {

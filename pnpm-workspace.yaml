@@ -11,7 +11,6 @@ allowBuilds:
   esbuild: false
   protobufjs: false
   unrs-resolver: false
-  re2: true
 
 dedupePeers: true
 
@@ -52,5 +51,6 @@ minimumReleaseAgeExclude:
   - '@containerbase/istanbul-reports-html'
   - '@containerbase/semantic-release-pnpm'
   - '@kjanat/dreamcli'
+  - '@kjanat/re2-wasm@1.4.0'
 
 provenance: true

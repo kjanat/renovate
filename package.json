@@ -44,7 +44,6 @@
     "prepare": "run-s 'prepare:*'",
     "prepare:husky": "husky",
     "prepare:generate": "run-s 'generate:*'",
-    "prepare:deps": "node tools/prepare-deps.mjs",
     "prestart": "run-s 'generate:*'",
     "pretest": "run-s 'generate:*'",
     "prettier": "PRETTIER_EXPERIMENTAL_CLI=1 prettier --cache --check '**/*.{ts,js,mjs,json,md,yml}'",
@@ -158,6 +157,7 @@
     "@breejs/later": "4.2.0",
     "@cdktf/hcl2json": "0.21.0",
     "@kjanat/dreamcli": "5.7.0",
+    "@kjanat/re2-wasm": "1.4.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/context-async-hooks": "3.1.1",
     "@opentelemetry/core": "3.1.1",
@@ -271,8 +271,7 @@
     "zod": "4.6.7"
   },
   "optionalDependencies": {
-    "openpgp": "6.3.2",
-    "re2": "1.27.1"
+    "openpgp": "6.3.2"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
