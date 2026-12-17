@@ -1,6 +1,5 @@
-import { isRegExp } from '@sindresorhus/is';
+import { isString } from '@sindresorhus/is';
 import { CONFIG_VALIDATION } from '../constants/error-messages.ts';
-import { re2 } from '../expose.ts';
 import { getEnv } from './env.ts';
 
 const cache = new Map<string, RegExp>();
@@ -14,16 +13,15 @@ type RegExpEngineStatus =
   | { type: 'ignored' };
 
 let status: RegExpEngineStatus;
-let RegEx: RegExpConstructor = RegExp;
-/* v8 ignore if -- RE2 is always enabled in the test environment */
+let RE2: typeof import('@kjanat/re2-wasm').RE2 | undefined;
+
 if (getEnv().RENOVATE_X_IGNORE_RE2) {
   status = { type: 'ignored' };
 } else {
   try {
-    const RE2 = re2();
-    // Test if native is working
-    new RE2('.*').exec('test');
-    RegEx = RE2;
+    const { RE2: WasmRE2 } = await import('@kjanat/re2-wasm');
+    new WasmRE2('.*', 'u').exec('test');
+    RE2 = WasmRE2;
     status = { type: 'available' };
   } catch (err) {
     status = { type: 'unavailable', err };
@@ -31,6 +29,20 @@ if (getEnv().RENOVATE_X_IGNORE_RE2) {
 }
 
 export const regexEngineStatus = status;
+
+function createRegExp(pattern: string | RegExp, flags?: string): RegExp {
+  if (!RE2) {
+    return new RegExp(pattern, flags);
+  }
+
+  const inheritedFlags = isString(pattern) ? '' : pattern.flags;
+  const selectedFlags = flags ?? inheritedFlags;
+  const unicodeFlags = selectedFlags.includes('u')
+    ? selectedFlags
+    : `${selectedFlags}u`;
+  // RE2 provides the RegExp methods used by Renovate but has its own types.
+  return new RE2(pattern, unicodeFlags) as unknown as RegExp;
+}
 
 export function regEx(
   pattern: string | RegExp,
@@ -41,7 +53,7 @@ export function regEx(
   if (canBeCached && flags?.includes('g')) {
     canBeCached = false;
   }
-  if (canBeCached && isRegExp(pattern) && pattern.flags.includes('g')) {
+  if (canBeCached && !isString(pattern) && pattern.global) {
     canBeCached = false;
   }
 
@@ -54,7 +66,7 @@ export function regEx(
   }
 
   try {
-    const instance = flags ? new RegEx(pattern, flags) : new RegEx(pattern);
+    const instance = createRegExp(pattern, flags === '' ? undefined : flags);
     if (canBeCached) {
       cache.set(key, instance);
     }
