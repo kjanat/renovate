@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SemVer } from 'semver';
 import { logger } from '../../lib/logger/index.ts';
-import { toMs } from '../../lib/util/pretty-time.ts';
 import { run } from './exec.ts';
 
 const file = 'tools/docker/bake.hcl';
@@ -23,7 +22,7 @@ export async function bake(
     platform?: string;
     version?: SemVer;
     args?: string[];
-    delay?: string;
+    delayMs?: number;
     tries?: number;
     channel?: string | false;
   },
@@ -63,8 +62,7 @@ export async function bake(
 
   args.push(target);
 
-  const delay = opts.delay ? toMs(opts.delay) : null;
-  await run('docker', args, { tries: opts.tries, delay: delay ?? undefined });
+  await run('docker', args, { tries: opts.tries, delay: opts.delayMs });
 
   const meta = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
   logger.debug({ meta }, 'metadata');
