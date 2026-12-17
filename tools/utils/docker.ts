@@ -8,6 +8,14 @@ import { run } from './exec.ts';
 const file = 'tools/docker/bake.hcl';
 const tmp = fs.mkdtemp(path.join(os.tmpdir(), 'renovate-docker-bake-'));
 
+export class DockerBakeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DockerBakeError';
+    this.stack = `${this.name}: ${this.message}`;
+  }
+}
+
 export interface MetaDataItem {
   'containerimage.digest'?: string;
 }
@@ -55,14 +63,18 @@ export async function bake(
     args.push('--set', `settings.platform=${opts.platform}`);
   }
 
-  if (Array.isArray(opts.args)) {
+  if (opts.args?.length) {
     console.log(`Using args: ${opts.args.join(' ')}`);
     args.push(...opts.args);
   }
 
   args.push(target);
 
-  await run('docker', args, { tries: opts.tries, delay: opts.delayMs });
+  try {
+    await run('docker', args, { tries: opts.tries, delay: opts.delayMs });
+  } catch (error) {
+    throw new DockerBakeError(error instanceof Error ? error.message : String(error));
+  }
 
   const meta = JSON.parse(await fs.readFile(metadataFile, 'utf8'));
   logger.debug({ meta }, 'metadata');
